@@ -159,7 +159,20 @@ class _LocalFSIterableMixin:
     # ── URI helpers ───────────────────────────────────────────────────────────
 
     def _direct_uri_for_path(self, path: str) -> str:
-        """Return a ``direct://`` URI for an absolute or relative local path."""
+        """Return the ``direct://`` URI s3dlio should read for a file name.
+
+        With ``storage_type=direct_fs`` the names handed to the reader are
+        already full ``direct://<storage_root>/...`` URIs, built by
+        ``ObjStoreLibStorage.get_uri()``; they are returned unchanged.
+        Running them through ``os.path.abspath`` turned
+        ``direct:///data/x.npz`` into ``direct://<cwd>/direct:/data/x.npz``
+        and every read failed with "File not found" (storage#567 follow-up).
+
+        A plain absolute or relative local path — the legacy
+        ``storage_library: direct`` form — is converted as before.
+        """
+        if path.startswith("direct://"):
+            return path
         return f"direct://{os.path.abspath(path)}"
 
     # ── Buffered path (default) ───────────────────────────────────────────────
