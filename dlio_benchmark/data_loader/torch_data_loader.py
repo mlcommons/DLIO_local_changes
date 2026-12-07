@@ -822,10 +822,39 @@ class TorchDataLoader(BaseDataLoader):
         Call after reconfigure() to propagate resharded file lists to workers.
         Without persistent_workers, workers re-spawn on each iter() and call
         worker_init → pickle.loads(serial_args), so this ensures freshness.
+        With persistent_workers (the iterable dataset paths) the live workers
+        are retired here, so that the next iter() spawns workers from the
+        refreshed serial_args as well.
         """
         dataset = self._dataset.dataset
         if hasattr(dataset, 'serial_args'):
             dataset.serial_args = pickle.dumps(self._args)
+        self._retire_persistent_workers()
+
+    def _retire_persistent_workers(self):
+        """Shut down the DataLoader's persistent workers, if it has any.
+
+        The iterable dataset paths set persistent_workers=True so that worker
+        start-up happens once, in main.py's pre-warm, and not inside a timed
+        epoch.  A persistent worker never reruns worker_init: it keeps the
+        reader it built from the serial_args of the first epoch, and with it
+        the first epoch's file list, however often reconfigure() redistributes
+        the files afterwards.
+
+        refresh_args() runs right after reconfigure() and right before the
+        pre-warm for the next epoch.  Retiring the workers at that point makes
+        the pre-warm spawn new ones (still outside the timed window), and the
+        epoch that follows reuses them.  Does nothing for a loader without
+        persistent workers, or one that has not been iterated yet.
+        """
+        loader = self._dataset
+        iterator = getattr(loader, '_iterator', None)
+        if iterator is None:
+            return
+        shutdown = getattr(iterator, '_shutdown_workers', None)
+        if shutdown is not None:
+            shutdown()
+        loader._iterator = None
 
     @dlp.log
     def finalize(self):
