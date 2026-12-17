@@ -89,8 +89,14 @@ class TFReader(FormatReader):
             return []
 
         filenames = tf.data.Dataset.list_files(self._file_list, shuffle=False)
+        # main.py hands every rank its own shard of the file list
+        # (files_pre_sharded). That list must not be sharded by comm_size
+        # again, and the step count must not be divided by comm_size again:
+        # a rank would keep 1/comm_size of its own files and read them
+        # comm_size times per epoch.
+        pre_sharded = self._args.files_pre_sharded
         # sharding in the file list if we have enought files. 
-        if (len(self._file_list) >= self._args.comm_size):
+        if (not pre_sharded) and (len(self._file_list) >= self._args.comm_size):
             filenames = filenames.shard(num_shards=self._args.comm_size, index=self._args.my_rank)
             self.logger.debug(f"{utcnow()} shard {filenames} files index {self._args.my_rank} number {self._args.comm_size}")
         
@@ -105,7 +111,7 @@ class TFReader(FormatReader):
                 self._dataset = self._dataset.shuffle(buffer_size=self._args.shuffle_size)
 		
         # shard the dataset if it is not done already.
-        if (len(self._file_list) < self._args.comm_size):
+        if (not pre_sharded) and (len(self._file_list) < self._args.comm_size):
             self._dataset =  self._dataset.shard(num_shards=self._args.comm_size, index=self._args.my_rank)
 	
         self._dataset = self._dataset.batch(self.batch_size, drop_remainder=True)
@@ -114,7 +120,12 @@ class TFReader(FormatReader):
                 num_parallel_calls=self._args.computation_threads)
 
         self._dataset = self._dataset.repeat()
-        total = math.floor(len(self._file_list)/self._args.comm_size / self.batch_size * self._args.num_samples_per_file)
+        if pre_sharded:
+            # The steps of one epoch on this rank's own files, counted the
+            # way derive_configurations() counts training_steps.
+            total = math.ceil(len(self._file_list) * self._args.num_samples_per_file / self.batch_size)
+        else:
+            total = math.floor(len(self._file_list)/self._args.comm_size / self.batch_size * self._args.num_samples_per_file)
         
         return self._dataset.take(total*self._args.epochs).prefetch(buffer_size=self._args.prefetch_size)
     
