@@ -835,8 +835,10 @@ class DLIOBenchmark(object):
                     eval_loader = self.framework.get_loader(dataset_type=DatasetType.VALID)
                     if hasattr(eval_loader, 'refresh_args'):
                         eval_loader.refresh_args()
-                # Pre-warm workers for next epoch (spawn + init outside timed window)
-                if hasattr(train_loader, '_dataset') and train_loader._dataset is not None:
+                # Pre-warm workers for next epoch (spawn + init outside timed window).
+                # Skipped after the last epoch: no epoch follows, so the workers it
+                # would start (and the batch it would read) would never be used.
+                if epoch < self.epochs and hasattr(train_loader, '_dataset') and train_loader._dataset is not None:
                     warmup_iter = iter(train_loader._dataset)
                     try:
                         next(warmup_iter)
