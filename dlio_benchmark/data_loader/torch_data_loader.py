@@ -176,9 +176,12 @@ class TorchDataset(Dataset):
 
     @dlp.log
     def worker_init(self, worker_id):
-        pickle.loads(self.serial_args)
-        _args = ConfigArguments.get_instance()
-        _args.configure_dlio_logging(is_child=True)
+        # Only multiprocessing workers need a private configuration.
+        # In-process readers must retain the MPI rank's live singleton.
+        if worker_id >= 0:
+            pickle.loads(self.serial_args)
+            _args = ConfigArguments.get_instance()
+            _args.configure_dlio_logging(is_child=True)
         self.logger.debug(f"{utcnow()} worker initialized {worker_id} with format {self.format_type}")
         self.reader = ReaderFactory.get_reader(type=self.format_type,
                                                dataset_type=self.dataset_type,
@@ -240,9 +243,12 @@ class TorchIterableDataset(IterableDataset):
     def worker_init(self, worker_id):
         if self._simulate:
             return  # no reader needed in simulate mode
-        pickle.loads(self.serial_args)
-        _args = ConfigArguments.get_instance()
-        _args.configure_dlio_logging(is_child=True)
+        # Only multiprocessing workers need a private configuration.
+        # In-process readers must retain the MPI rank's live singleton.
+        if worker_id >= 0:
+            pickle.loads(self.serial_args)
+            _args = ConfigArguments.get_instance()
+            _args.configure_dlio_logging(is_child=True)
         self.reader = ReaderFactory.get_reader(
             type=self.format_type,
             dataset_type=self.dataset_type,
@@ -472,9 +478,12 @@ class TorchIterableDatasetSimple(IterableDataset):
 
     @dlp.log
     def worker_init(self, worker_id):
-        pickle.loads(self.serial_args)
-        _args = ConfigArguments.get_instance()
-        _args.configure_dlio_logging(is_child=True)
+        # Only multiprocessing workers need a private configuration.
+        # In-process readers must retain the MPI rank's live singleton.
+        if worker_id >= 0:
+            pickle.loads(self.serial_args)
+            _args = ConfigArguments.get_instance()
+            _args.configure_dlio_logging(is_child=True)
         # When num_workers=0 the training loop runs in the main process;
         # file_map is built for thread 0 (num_threads=1 when read_threads=0).
         thread_idx = 0 if worker_id < 0 else worker_id
@@ -826,6 +835,12 @@ class TorchDataLoader(BaseDataLoader):
         dataset = self._dataset.dataset
         if hasattr(dataset, 'serial_args'):
             dataset.serial_args = pickle.dumps(self._args)
+
+        # With no worker processes, the reader caches the previous
+        # epoch's file assignments. Rebuild it from the live config.
+        if self._dataset.num_workers == 0 and getattr(dataset, "reader", None) is not None:
+            dataset.epoch_number = self.epoch_number
+            dataset.worker_init(-1)
 
     @dlp.log
     def finalize(self):
